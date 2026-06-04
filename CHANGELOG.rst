@@ -1,6 +1,19 @@
 test_support Change Log
 =======================
 
+UNRELEASED
+----------
+
+  * ADDED:     Reusable testplan pytest plugin documentation under doc/rst, including
+    central parametrization, automatic pytest marker discovery, generated RST
+    results, and optional executable sequence rendering
+  * ADDED:     testplan generated RST can include optional sequence tables from pure
+    sequence builder functions
+  * ADDED:     testplan generated RST includes requirement coverage and result
+    summaries based on authored verifies links
+  * ADDED:     testplan requirement coverage supports unsupported requirements as
+    deliberate exclusions from coverage gaps
+
 3.0.0
 -----
 
