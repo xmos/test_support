@@ -1,6 +1,13 @@
 test_support Change Log
 =======================
 
+UNRELEASED
+----------
+
+  * ADDED:     xmutate, mutation testing by changing source text, for C, XC, C++, Python
+    and xcore assembly. Runs any build and test command once per mutant and reports
+    which mutants the tests did not catch (python -m xmutate --help)
+
 3.0.0
 -----
 
