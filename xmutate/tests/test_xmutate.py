@@ -336,3 +336,30 @@ def test_only_lines_changed_since_a_git_ref_are_mutated(project):
     (project / "lib.py").write_text(PROJECT.replace("x * 2 + 1", "x * 3 + 1"))
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-am", "change")
     assert {n for _, n, *_ in candidates(["lib.py"], base="base")} == {10}
+
+
+# --- What the Jenkins shared library relies on ------------------------------------
+
+def test_version_says_which_interface_this_is(capsys):
+    from xmutate.mutate import VERSION
+    with pytest.raises(SystemExit) as stopped:
+        main(["--version"])
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out.strip() == f"xmutate {VERSION}"
+
+
+def test_the_options_and_results_the_jenkins_shared_library_uses(project):
+    """runMutationTests in xmos_jenkins_shared_library runs xmutate with these
+    options and reads these fields of its results. Changing either means a new
+    VERSION, and a matching change there."""
+    status = main(["--test", f"{sys.executable} check.py", "--build", "", "--max", "3",
+                   "--budget", "600", "--out", "mutation_results.json", "lib.py"])
+    assert status == 0
+    results = json.loads((project / "mutation_results.json").read_text())
+    from xmutate.mutate import VERSION
+    assert results["version"] == VERSION
+    assert {"total", "found", "seconds"} <= set(results["summary"])
+    for m in results["mutants"]:
+        assert {"file", "line", "operator", "original", "mutated", "status", "seconds"} <= set(m)
+        assert m["status"] in {"killed", "survived", "timeout", "build_failed"}
+

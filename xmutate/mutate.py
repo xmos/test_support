@@ -45,6 +45,10 @@ import time
 
 from .languages import LANGUAGES, language_for
 
+# The version of xmutate's interface: its command-line options and the layout
+# of its results file. Tools that drive xmutate, such as the Jenkins shared
+# library's runMutationTests, check it. Raise it when either changes in a way
+# they would notice; keep old options working for at least one version.
 VERSION = 1
 
 def changed_lines(base, path):
@@ -203,6 +207,8 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true", help="list the mutants and run nothing")
     parser.add_argument("--restore", action="store_true",
                         help="put back any file an earlier, killed run left changed, and stop")
+    parser.add_argument("--version", action="version", version=f"xmutate {VERSION}",
+                        help="print the version of xmutate's options and results file, and stop")
     args = parser.parse_args(argv)
 
     # One run at a time in a source tree: two would mutate the same files and
