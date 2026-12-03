@@ -385,3 +385,18 @@ def test_the_options_and_results_the_jenkins_shared_library_uses(project):
         assert {"file", "line", "operator", "original", "mutated", "status", "seconds"} <= set(m)
         assert m["status"] in {"killed", "survived", "timeout", "build_failed"}
 
+
+def test_with_nothing_to_mutate_nothing_is_built_or_tested(project):
+    """A pull request that changes no source has nothing to mutate, and no
+    reason to spend a build and a test run timing a run that will not happen."""
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], check=True)
+    status = main(["--build", f"{sys.executable} -c \"open('built', 'w')\"", "--test", "false",
+                   "--diff-base", "HEAD", "--out", "out.json", "lib.py"])
+    assert status == 0
+    assert not (project / "built").exists()                  # not built, and the failing test never ran
+    results = json.loads((project / "out.json").read_text())
+    assert results["mutants"] == [] and results["summary"]["found"] == 0
+    assert "error" not in results
+

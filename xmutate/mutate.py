@@ -274,6 +274,13 @@ def main(argv=None):
             json.dump(results, f, indent=2)
 
     began = time.monotonic()
+    if not found:
+        # Nothing to mutate, as when a pull request changes no source: no
+        # need to build and test only to time a run that will not happen.
+        write()
+        print("xmutate: nothing to mutate" + (f": no line changed since {args.diff_base}"
+                                               if args.diff_base else ""), flush=True)
+        return 0
     # The tests must pass before anything is changed, or nothing can be told
     # from a mutant failing them. This also says how long a normal run takes.
     build_seconds = 0.0
