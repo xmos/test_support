@@ -125,6 +125,28 @@ def run(command, timeout):
 
 BACKUP = ".xmutate-orig"
 
+# When the last build finished, by the clock files are dated by.
+_last_build = 0.0
+
+
+def _build(command, timeout):
+    """Run the build command, noting when it finished."""
+    global _last_build
+    result = run(command, timeout)
+    _last_build = time.time()
+    return result
+
+
+def _after_last_build():
+    """Wait, if need be, until the clock is in a later whole second than the
+    end of the last build. Make, xmake among them, compares dates to the
+    second: a source changed in the same second its object was built looks no
+    newer than it, and is not rebuilt. With tests that take under a second, a
+    file put back or changed straight after a build would otherwise leave the
+    build of the last mutant in place."""
+    while int(time.time()) <= int(_last_build):
+        time.sleep(0.05)
+
 
 def _put_back(backup, path):
     """Put a file back from its copy, dated now. The copy is older than the
@@ -169,10 +191,12 @@ def try_mutant(path, number, changed, build, test, build_timeout, test_timeout):
     with open(backup, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(original)
     try:
+        if build:
+            _after_last_build()
         with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write("\n".join(lines))
         if build:
-            status, _ = run(build, build_timeout)
+            status, _ = _build(build, build_timeout)
             if status is None:
                 return "timeout", time.monotonic() - started
             if status != 0:
@@ -182,6 +206,8 @@ def try_mutant(path, number, changed, build, test, build_timeout, test_timeout):
             return "timeout", time.monotonic() - started
         return ("survived" if status == 0 else "killed"), time.monotonic() - started
     finally:
+        if build:
+            _after_last_build()
         _put_back(backup, path)
 
 
@@ -252,7 +278,7 @@ def main(argv=None):
     # from a mutant failing them. This also says how long a normal run takes.
     build_seconds = 0.0
     if args.build:
-        status, build_seconds = run(args.build, args.first_run_timeout)
+        status, build_seconds = _build(args.build, args.first_run_timeout)
         if status != 0:
             results["error"] = ("the build did not finish before any change was made" if status is None
                                 else "the build fails before any change is made")

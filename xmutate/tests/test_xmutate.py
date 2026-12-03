@@ -290,6 +290,28 @@ def test_a_file_put_back_is_newer_than_the_build_of_the_last_mutant(project):
     assert built.read_text() == PROJECT          # the final rebuild saw the source change back
 
 
+def test_a_build_that_dates_files_to_the_second_still_sees_every_change(project):
+    """Make compares dates to the whole second. With tests quicker than that, a
+    mutant written, or a file put back, in the second its last build finished
+    would not be rebuilt, and the next mutant would be tested against the
+    build of the one before. Here the tests run against what was built, as a
+    compiled program's would."""
+    (project / "check.py").write_text(TESTS.replace("from lib import", "from built import"))
+    build = (f"{sys.executable} -c \"import os, shutil; "
+             f"os.path.exists('built.py') and int(os.path.getmtime('lib.py')) <= int(os.path.getmtime('built.py')) "
+             f"or shutil.copy('lib.py', 'built.py')\"")
+    assert main(["--build", build, "--test", f"{sys.executable} -B check.py", "--max", "4",
+                 "--out", "out.json", "lib.py"]) == 0
+    results = json.loads((project / "out.json").read_text())
+    turned = {m["mutated"]: m["status"] for m in results["mutants"]}
+
+    (project / "direct.py").write_text(TESTS)                 # the same tests, on the source itself
+    assert main(["--test", f"{sys.executable} -B direct.py", "--max", "4", "--out", "direct.json", "lib.py"]) == 0
+    direct = {m["mutated"]: m["status"] for m in json.loads((project / "direct.json").read_text())["mutants"]}
+    assert turned == direct                                   # each mutant tested as itself
+    assert (project / "built.py").read_text() == PROJECT      # and the build left as the source is
+
+
 def test_a_run_stops_if_the_tests_fail_before_anything_is_changed(project):
     (project / "check.py").write_text("assert False\n")
     assert main(["--test", f"{sys.executable} check.py", "--out", "out.json", "lib.py"]) == 2
