@@ -20,8 +20,7 @@ assembly.
 Each mutant ends as one of:
 
   killed        the tests failed, as they should
-  timeout       the build or the tests ran far longer than normal; counted as
-                killed, since a change that hangs the code has been noticed
+  timeout       the build or the tests exceeded their deadline
   survived      the tests passed: the finding
   build_failed  the mutant did not compile; it says nothing about the tests
 
@@ -31,6 +30,7 @@ cancelled CI job does, the next run puts the file back from that copy before
 it does anything else, and ``--restore`` does only that.
 """
 import argparse
+from collections import Counter, defaultdict
 import fcntl
 import glob
 import hashlib
@@ -48,13 +48,65 @@ from .languages import LANGUAGES, language_for
 # The version of xmutate's interface: its command-line options and the layout
 # of its results file. Tools that drive xmutate, such as the Jenkins shared
 # library's runMutationTests, check it. Raise it when either changes in a way
-# they would notice; keep old options working for at least one version.
-VERSION = 1
+# they would notice.
+VERSION = 2
+
+# In a Jenkins checkout, names are relative to the Git root, including when
+# the tests run in a subdirectory or supply absolute source globs.
+def _root():
+    proc = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                          text=True, capture_output=True)
+    return proc.stdout.strip() if proc.returncode == 0 else os.getcwd()
+
+
+def _digest(*parts):
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def _inventory(patterns, language):
+    """Index the entire configured source scope before selecting any sample."""
+    root = _root()
+    paths = {os.path.abspath(path): path for pattern in patterns
+             for path in sorted(glob.glob(pattern, recursive=True)) if os.path.isfile(path)}
+    entries = []
+    for absolute, path in sorted(paths.items()):
+        lang = language_for(path, language)
+        if lang is None:
+            print(f"xmutate: no rules for {path}; give --language to say what it is",
+                  file=sys.stderr)
+            continue
+        with open(path, encoding="utf-8", errors="surrogateescape") as source:
+            lines = source.read().split("\n")
+        relative = os.path.relpath(absolute, root)
+        context, following = {}, []
+        noncode = lang.not_code(lines)
+        scopes = lang.scopes(lines, noncode)
+        for number in range(len(lines), 0, -1):
+            context[number] = tuple(following)
+            line = lines[number - 1].strip()
+            if line and number not in noncode and not line.startswith(lang.line_comment):
+                following = [line, *following[:2]]
+        for number, rank, operator, changed in lang.mutants(lines):
+            original = lines[number - 1].strip()
+            mutated = changed.strip()
+            family = _digest(relative, operator, original, mutated)
+            scope = scopes.get(number, "")
+            identity = f"m-{family}-{_digest(scope, *context[number])}"
+            entries.append((rank, path, changed, {
+                "id": identity, "file": relative, "line": number, "operator": operator,
+                "original": lines[number - 1], "mutated": mutated,
+            }, lang.exclusion(original, mutated)))
+    counts = Counter(entry[3]["id"] for entry in entries)
+    return [
+        (rank, path, changed, (dict(mutant, id=f"{mutant['id']}-{mutant['line']}", ambiguous=True)
+                               if counts[mutant["id"]] > 1 else mutant), reason)
+        for rank, path, changed, mutant, reason in entries
+    ]
 
 def changed_lines(base, path):
     """The line numbers of ``path`` that differ from ``base``, from git."""
     proc = subprocess.run(["git", "diff", "--unified=0", f"{base}...HEAD", "--", path],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, check=True)
     lines = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", proc.stdout, re.M):
         start, count = int(m.group(1)), int(m.group(2) or 1)
@@ -71,23 +123,27 @@ def candidates(patterns, base=None, limit=0, per_line=3, language=""):
     line comes before the second-best of any, and ``limit`` keeps the first
     so many, spread evenly over the files: however few are run, they cover
     the code and not just the top of the first file."""
-    by_rank = {}
-    paths = sorted({p for pattern in patterns for p in glob.glob(pattern, recursive=True)
-                    if os.path.isfile(p)})
-    for path in paths:
-        lang = language_for(path, language)
-        if lang is None:
-            print(f"xmutate: no rules for {path}; give --language to say what it is",
-                  file=sys.stderr)
-            continue
-        only = changed_lines(base, path) if base else None
-        if base and not only:
-            continue
-        with open(path, encoding="utf-8", errors="surrogateescape") as f:
-            lines = f.read().split("\n")
-        for number, rank, name, changed in lang.mutants(lines):
-            if (only is None or number in only) and rank < per_line:
-                by_rank.setdefault(rank, []).append((path, number, name, lines[number - 1], changed))
+    found, _, _ = _sample(_inventory(patterns, language), base, limit, per_line)
+    return [(path, mutant["line"], mutant["operator"], mutant["original"], changed)
+            for _, path, changed, mutant, _ in found]
+
+
+def _sample(entries, base, limit, per_line):
+    by_rank, skipped, changed = defaultdict(list), [], {}
+    eligible = 0
+    for entry in entries:
+        rank, path, _, mutant, reason = entry
+        if base:
+            if path not in changed:
+                changed[path] = changed_lines(base, path)
+            if mutant["line"] not in changed[path]:
+                continue
+        if reason:
+            skipped.append(dict(mutant, original=mutant["original"].strip(), status="skipped", reason=reason))
+        else:
+            eligible += 1
+            if rank < per_line:
+                by_rank[rank].append(entry)
     found = []
     for rank in sorted(by_rank):
         level = by_rank[rank]
@@ -98,10 +154,37 @@ def candidates(patterns, base=None, limit=0, per_line=3, language=""):
             step = len(level) / room
             level = [level[int(i * step)] for i in range(room)]
         found += level
-    return found
+    return found, skipped, len(found) == eligible
 
 
-def run(command, timeout):
+_TARGET = re.compile(r"m-[0-9a-f]{16}-[0-9a-f]{16}(?:-[0-9]+)?")
+
+
+def _targeted(entries, targets):
+    by_key = defaultdict(list)
+    for entry in entries:
+        mutant = entry[3]
+        by_key[mutant["id"]].append(entry)
+        if mutant.get("ambiguous"):
+            by_key[mutant["id"].rsplit("-", 1)[0]].append(entry)
+    found, untried = [], []
+    for key in dict.fromkeys(targets):
+        matching = by_key[key]
+        if len(matching) != 1 or matching[0][3].get("ambiguous"):
+            status = "ambiguous" if matching else "not_attempted"
+            reason = "more than one source site matches" if matching else "no exact match in the configured sources"
+            untried.append({"target": key, "status": status, "reason": reason})
+            continue
+        rank, path, changed, mutant, reason = matching[0]
+        mutant = dict(mutant, target=key)
+        if reason:
+            untried.append(dict(mutant, original=mutant["original"].strip(), status="skipped", reason=reason))
+        else:
+            found.append((rank, path, changed, mutant, reason))
+    return found, untried
+
+
+def run(command, timeout, output=subprocess.DEVNULL, env=None):
     """Run a shell command. Returns (exit status or None on timeout, seconds).
     The command is its own process group, so that on a timeout everything it
     started is stopped, not only the shell."""
@@ -109,8 +192,8 @@ def run(command, timeout):
     # No input: a command that stops to ask for some, or opens an interactive
     # shell, gets end-of-input at once and cannot sit waiting for ever.
     proc = subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True)
+                            stdout=output, stderr=subprocess.STDOUT,
+                            start_new_session=True, env=env)
     try:
         status = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -179,12 +262,55 @@ def _stop(signum, frame):
     raise SystemExit(128 + signum)
 
 
-def try_mutant(path, number, changed, build, test, build_timeout, test_timeout):
+def _run_tests(test, timeout, targeted, output=subprocess.DEVNULL):
+    if not targeted:
+        return run(test, timeout, output)
+    # Python would otherwise reuse bytecode after a same-length edit in the
+    # same second. Read no old cache and write none during the rerun.
+    with tempfile.TemporaryDirectory(prefix="xmutate-pycache-") as cache:
+        env = dict(os.environ, PYTHONPYCACHEPREFIX=cache, PYTHONDONTWRITEBYTECODE="1")
+        return run(test, timeout, output, env)
+
+
+def _test_mutant(test, timeout, targeted):
+    if not targeted:
+        status, _ = run(test, timeout)
+        return _test_status(status), ""
+    with tempfile.TemporaryFile() as output:
+        status, _ = _run_tests(test, timeout, targeted, output)
+        if status != 1:
+            result = _test_status(status) if status in (0, None) else "test_error"
+            return result, ""
+        output.seek(max(0, output.tell() - 65536))
+        text = output.read().decode(errors="replace")
+    # Require a completed test failure, not a command error, a crash, a
+    # collection error, or just an absent Unity summary.
+    unity = (re.search(r"^\d+ Tests [1-9]\d* Failures \d+ Ignored\s*$", text, re.M)
+             and re.search(r"^.*:\d+:[^:\n]*:FAIL(?::.*)?$", text, re.M))
+    pytest = re.search(r"^FAILED (?P<test>[\w./:-]+)(?:\[.*\])? - (?:AssertionError|Failed:|assert\b)",
+                       text, re.M)
+    if pytest:
+        return "killed", f"pytest assertion failed: {pytest['test'][:160]}"
+    if unity:
+        return "killed", "Unity reported an assertion failure in a completed run"
+    return "test_error", "test command failed without a reported assertion failure"
+
+
+def _test_status(status):
+    if status is None:
+        return "timeout"
+    return "survived" if status == 0 else "killed"
+
+
+def try_mutant(path, number, changed, build, test, build_timeout, test_timeout, targeted=False,
+               expected=None):
     """Apply one mutant, build and test, and put the file back.
-    Returns (status, seconds)."""
+    Returns (status, seconds, evidence)."""
     with open(path, encoding="utf-8", errors="surrogateescape") as f:
         original = f.read()
     lines = original.split("\n")
+    if expected is not None and (number > len(lines) or lines[number - 1] != expected):
+        return "test_error", 0.0, "the source line changed after mutant selection"
     lines[number - 1] = changed
     started = time.monotonic()
     backup = path + BACKUP
@@ -198,13 +324,11 @@ def try_mutant(path, number, changed, build, test, build_timeout, test_timeout):
         if build:
             status, _ = _build(build, build_timeout)
             if status is None:
-                return "timeout", time.monotonic() - started
+                return "timeout", time.monotonic() - started, ""
             if status != 0:
-                return "build_failed", time.monotonic() - started
-        status, _ = run(test, test_timeout)
-        if status is None:
-            return "timeout", time.monotonic() - started
-        return ("survived" if status == 0 else "killed"), time.monotonic() - started
+                return "build_failed", time.monotonic() - started, ""
+        status, evidence = _test_mutant(test, test_timeout, targeted)
+        return status, time.monotonic() - started, evidence
     finally:
         if build:
             _after_last_build()
@@ -231,6 +355,8 @@ def main(argv=None):
                         help="most seconds the unchanged build, or tests, may take (default 3600)")
     parser.add_argument("--out", default="mutation_results.json", help="where to write the results")
     parser.add_argument("--list", action="store_true", help="list the mutants and run nothing")
+    parser.add_argument("--target", action="append", default=[], metavar="ID",
+                        help="rerun an exact reported mutant ID; repeat to target several")
     parser.add_argument("--restore", action="store_true",
                         help="put back any file an earlier, killed run left changed, and stop")
     parser.add_argument("--version", action="version", version=f"xmutate {VERSION}",
@@ -254,15 +380,27 @@ def main(argv=None):
 
     if not args.files or not (args.test or args.list):
         parser.error("give the files to mutate, and --test")
-    found = candidates(args.files, args.diff_base or None, args.max, args.per_line, args.language)
+    if any(not _TARGET.fullmatch(key) for key in args.target):
+        parser.error("give mutant IDs as reported by xmutate")
+    entries = _inventory(args.files, args.language)
+    complete = False
+    try:
+        if args.target:
+            found, skipped = _targeted(entries, args.target)
+        else:
+            found, skipped, complete = _sample(entries, args.diff_base, args.max, args.per_line)
+    except subprocess.CalledProcessError as exc:
+        parser.error(f"could not determine the mutation scope: {exc.stderr.strip()}")
     if args.list:
-        for path, n, name, before, after in found:
-            print(f"{path}:{n}: {name}: {before.strip()}  ->  {after.strip()}")
+        for _, _, _, m, _ in found:
+            print(f"{m['file']}:{m['line']}: {m['operator']}: {m['original'].strip()}  ->  {m['mutated']} [{m['id']}]")
         print(f"{len(found)} mutants")
         return 0
 
     results = {"version": VERSION, "build": args.build, "test": args.test,
-               "diff_base": args.diff_base, "mutants": [], "baseline": {}}
+               "diff_base": args.diff_base if not args.target else "",
+               "targets": args.target, "mutants": [], "excluded": skipped, "baseline": {},
+               "scope_complete": complete}
 
     def write():
         counts = {}
@@ -292,7 +430,7 @@ def main(argv=None):
             write()
             print(f"xmutate: {results['error']}", file=sys.stderr)
             return 2
-    status, test_seconds = run(args.test, args.first_run_timeout)
+    status, test_seconds = _run_tests(args.test, args.first_run_timeout, bool(args.target))
     results["baseline"] = {"build_seconds": round(build_seconds, 1), "test_seconds": round(test_seconds, 1)}
     if status != 0:
         results["error"] = ("the tests did not finish before any change was made" if status is None
@@ -305,15 +443,18 @@ def main(argv=None):
     print(f"xmutate: {len(found)} mutants; a normal run builds in {build_seconds:.0f} s and "
           f"tests in {test_seconds:.0f} s", flush=True)
 
-    for path, n, name, before, after in found:
+    for _, path, changed, mutant, _ in found:
         if args.budget and time.monotonic() - began > args.budget:
             results["stopped"] = f"the time budget of {args.budget:.0f} s was used up"
             break
-        status, seconds = try_mutant(path, n, after, args.build, args.test, build_timeout, test_timeout)
-        results["mutants"].append({"file": path, "line": n, "operator": name,
-                                   "original": before.strip(), "mutated": after.strip(),
-                                   "status": status, "seconds": round(seconds, 1)})
-        print(f"  {status:12s} {path}:{n}: {before.strip()}  ->  {after.strip()}", flush=True)
+        status, seconds, evidence = try_mutant(path, mutant["line"], changed, args.build, args.test,
+                                               build_timeout, test_timeout, bool(args.target),
+                                               expected=mutant["original"])
+        results["mutants"].append(dict(mutant, original=mutant["original"].strip(),
+                                       status=status, seconds=round(seconds, 1),
+                                       **({"reason": evidence} if evidence else {})))
+        print(f"  {status:12s} {path}:{mutant['line']}: {mutant['original'].strip()}  ->  {mutant['mutated']}",
+              flush=True)
         write()
     if args.build:
         run(args.build, build_timeout)       # leave the build as it was: built from the unchanged source

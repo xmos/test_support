@@ -7,6 +7,8 @@ UNRELEASED
   * ADDED:     xmutate, mutation testing by changing source text, for C, XC, C++, Python
     and xcore assembly. Runs any build and test command once per mutant and reports
     which mutants the tests did not catch (python -m xmutate --help)
+  * ADDED:     xmutate interface v2: stable source identities, targeted reruns,
+    and reasons for deterministic exclusions. Reruns require reported test failure evidence.
 
 3.0.0
 -----

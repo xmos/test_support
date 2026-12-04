@@ -96,7 +96,6 @@ def test_c_a_define_has_its_numbers_and_arithmetic_changed_only():
 
 @pytest.mark.parametrize("line", [
     "#include <stdio.h>", "#if X == 1", "// a < b", "    /* a + b */", "    }", "{",
-    '    printf("%d < %d\\n", a, b);', "    assert(a < b);", "    xassert(n == 3);",
     '_Static_assert(RESET <= 65000, "too long");', "    return;", "    break;", "    case 3:",
     "    default:", "    } else {", "typedef struct { int a; } t;", "",
 ])
@@ -107,6 +106,13 @@ def test_c_lines_that_are_not_worth_mutating_give_nothing(line):
 def test_c_nothing_is_changed_inside_a_string_or_a_trailing_comment():
     assert names(C, '    s = "a < b";') == ["statement deleted"]
     assert changes(C, "    x = y;  // was x + 1") == ["    ;"]      # only taken out: the comment is not code
+
+
+def test_output_and_runtime_assertions_are_not_blanket_excluded():
+    assert '    printf("%d", ++i);' in changes(C, '    printf("%d", --i);')
+    assert "    xassert(n != 3);" in changes(C, "    xassert(n == 3);")
+    assert '    print("a < b", a - b)' in changes(PY, '    print("a < b", a + b)')
+    assert "    assert a >= b" in changes(PY, "    assert a < b")
 
 
 def test_c_block_comments_static_asserts_and_macros_that_run_on_are_skipped():
@@ -165,7 +171,7 @@ def test_python_statements_are_replaced_by_pass():
 
 @pytest.mark.parametrize("line", [
     "import os", "from a import b", "def f(a=1):", "class A:", "@decorator(3)", "    # a < b",
-    "    assert a < b", '    print("a < b", a + b)', "    raise ValueError(n + 1)",
+    "    raise ValueError(n + 1)",
     '    """A docstring with a < b."""', "    else:", "if __name__ == '__main__':", "    )",
 ])
 def test_python_lines_that_are_not_worth_mutating_give_nothing(line):
@@ -225,6 +231,56 @@ def test_files_with_no_rules_are_left_out_with_a_message(tmp_path, monkeypatch, 
     assert candidates(["notes.txt"]) == []
     assert "no rules for notes.txt" in capsys.readouterr().err
     assert len(candidates(["notes.txt"], language="c")) > 0
+
+
+def test_equivalent_literal_arithmetic_is_reported_without_using_the_cap(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("a.c").write_text("int f(void)\n{\n    return 3 + 0u;\n}\n")
+    assert main(["--test", "true", "--max", "1", "a.c"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    assert report["version"] == 2 and report["summary"]["total"] == 1
+    skipped, = report["excluded"]
+    assert skipped["mutated"] == "return 3 - 0u;" and skipped["status"] == "skipped"
+    assert skipped["reason"] and skipped["id"]
+
+
+def test_targeted_rerun_ignores_the_cap_and_follows_a_line_move(project):
+    Path("test_lib.py").write_text("from lib import clamp\n\ndef test_clamp():\n    assert clamp(-1, 0, 10) == 0\n")
+    assert main(["--test", "true", "--max", "0", "lib.py"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    target = next(m for m in report["mutants"] if m["mutated"] == "if x >= low:")
+    Path("lib.py").write_text("# Another line above the mutant.\n" + PROJECT)
+    command = f"{sys.executable} -m pytest -q -x test_lib.py"
+    assert main(["--test", command, "--target", target["id"], "--per-line", "1", "lib.py"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    caught, = report["mutants"]
+    assert (caught["id"], caught["line"], caught["status"]) == (target["id"], target["line"] + 1, "killed")
+    assert "test_clamp" in caught["reason"]
+
+
+def test_a_target_that_becomes_ambiguous_is_not_run(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    block = "    x++;\n    alpha();\n    beta();\n    gamma();\n"
+    prefix = "void f(int x)\n{\n"
+    Path("a.c").write_text(prefix + block + "}\n")
+    assert main(["--test", "true", "a.c"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    key = report["mutants"][0]["id"]
+    Path("a.c").write_text(prefix + block + block + "}\n")
+    assert main(["--test", "false", "--target", key, "a.c"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    assert report["mutants"] == []
+    assert report["excluded"][0]["status"] == "ambiguous"
+
+
+def test_targeted_command_error_is_not_a_kill(project):
+    assert main(["--test", "true", "lib.py"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    target = next(m["id"] for m in report["mutants"] if m["mutated"] == "if x >= low:")
+    Path("check.py").write_text("import sys\nfrom lib import clamp\nsys.exit(clamp(-1, 0, 1) == -1)\n")
+    assert main(["--test", f"{sys.executable} check.py", "--target", target, "lib.py"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    assert report["mutants"][0]["status"] == "test_error"
 
 
 # --- A whole run ------------------------------------------------------------------
@@ -399,4 +455,3 @@ def test_with_nothing_to_mutate_nothing_is_built_or_tested(project):
     results = json.loads((project / "out.json").read_text())
     assert results["mutants"] == [] and results["summary"]["found"] == 0
     assert "error" not in results
-

@@ -15,6 +15,7 @@ run.
 
 To add a language, add a ``Language`` to ``LANGUAGES``.
 """
+import ast
 import re
 
 _STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
@@ -91,6 +92,14 @@ class Language:
 
     def delete(self, line, code):
         return None
+
+    def exclusion(self, original, mutated):
+        """Why an edit is known to be equivalent, or nothing if unsure."""
+        return ""
+
+    def scopes(self, lines, noncode):
+        """Recognisable enclosing symbol names, by source line."""
+        return {}
 
     def not_code(self, lines):
         """The numbers of the lines, from 1, that are inside something
@@ -190,8 +199,6 @@ _C_SKIP = re.compile(r"""^\s*(
     | // | /\* | \*                       # comment
     | [{}]\s*;?\s*$                       # a lone brace
     | _Static_assert\b | static_assert\b  # checked by the compiler, not by a test
-    | (debug_)?printf\s*\( | printstr | printint | printhex | puts\s*\(
-    | x?assert\s*\( | DEBUG | TRACE
     | return\s*;\s*$
     | (break|continue)\s*;
     | (case\b.*|default\s*):\s*$
@@ -212,6 +219,8 @@ _C_STATEMENT = re.compile(r"""^(\s*)
 _C_DECLARATION = re.compile(
     r"^\s*((const|static|unsigned|signed|volatile|register|inline|struct|enum|union|auto)\s+)*"
     r"[A-Za-z_]\w*[\s*]+\**\s*[A-Za-z_]\w*\s*(=|;|\[|,)")
+_C_ADD_ZERO = re.compile(r"return\s+((?:0|[1-9][0-9]*)[uU]?)\s*([+-])\s*(0[uU]?)\s*;")
+_C_FUNCTION = re.compile(r"(?:\w+[\s*]+)+(\w+)\s*\([^;{}]*\)\s*(?:\{)?")
 
 
 class CLike(Language):
@@ -219,6 +228,38 @@ class CLike(Language):
     extensions = (".c", ".h", ".xc", ".cpp", ".cc", ".hpp", ".cxx")
     rules = _C_RULES
     skip = _C_SKIP
+
+    def scopes(self, lines, noncode):
+        found, depth, name, signature = {}, 0, "", ""
+        for number, line in enumerate(lines, 1):
+            if number in noncode:
+                continue
+            code = self.code_only(line).strip()
+            if not code or code.startswith("#"):
+                continue
+            if depth == 0:
+                if match := _C_FUNCTION.fullmatch(code):
+                    signature = match[1]
+                    if code.endswith("{"):
+                        name, signature = signature, ""
+                elif code == "{":
+                    name, signature = signature, ""
+                else:
+                    signature = ""
+            if name:
+                found[number] = name
+            depth = max(0, depth + code.count("{") - code.count("}"))
+            if depth == 0:
+                name = ""
+        return found
+
+    def exclusion(self, original, mutated):
+        before = _C_ADD_ZERO.fullmatch(original.strip())
+        after = _C_ADD_ZERO.fullmatch(mutated.strip())
+        if (before and after and before[1] == after[1] and before[3] == after[3]
+                and before[2] != after[2]):
+            return "adding or subtracting integer zero from the same integer literal is equivalent"
+        return ""
 
     def line_mutants(self, line, whole=True):
         m = _DEFINE.match(line)
@@ -292,8 +333,7 @@ _PY_RULES = (
 
 _PY_SKIP = re.compile(r"""^\s*(
       \# | @                              # comment, decorator
-    | (import|from|def|class|global|nonlocal|pass|assert|raise|del)\b
-    | (print|logging\.\w+|log\.\w+|logger\.\w+|warnings\.warn)\s*\(
+    | (import|from|def|class|global|nonlocal|pass|raise|del)\b
     | (else|try|finally)\s*:
     | if\s+__name__\b
     | ["']                                # a string on its own: a docstring
@@ -315,6 +355,24 @@ class Python(Language):
     brackets = "()[]{}"
     rules = _PY_RULES
     skip = _PY_SKIP
+
+    def scopes(self, lines, noncode):
+        try:
+            module = ast.parse("\n".join(lines))
+        except (SyntaxError, ValueError):
+            return {}
+        found = {}
+
+        def visit(node, scope=""):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                scope = f"{scope}.{node.name}" if scope else node.name
+                for number in range(node.lineno, node.end_lineno + 1):
+                    found[number] = scope
+            for child in ast.iter_child_nodes(node):
+                visit(child, scope)
+
+        visit(module)
+        return found
 
     def delete(self, line, code):
         text = code.rstrip()
