@@ -283,6 +283,24 @@ def test_targeted_command_error_is_not_a_kill(project):
     assert report["mutants"][0]["status"] == "test_error"
 
 
+def test_ordinary_run_records_which_unity_or_pytest_test_killed_a_mutant(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("a.c").write_text("int f(int x) { return x == 0; }\n")
+    Path("runner.py").write_text(
+        "import pathlib, sys\n"
+        "if '==' in pathlib.Path('a.c').read_text():\n"
+        "    print('1 Tests 0 Failures 0 Ignored\\nOK')\n"
+        "    sys.exit(0)\n"
+        "print('TEST(pixel, rgbw_order)test_a.c:12::FAIL: Expected 1 Was 0')\n"
+        "print('1 Tests 1 Failures 0 Ignored\\nFAIL')\n"
+        "sys.exit(1)\n"
+    )
+    assert main(["--test", f"{sys.executable} runner.py", "--max", "1", "a.c"]) == 0
+    report = json.loads(Path("mutation_results.json").read_text())
+    assert report["mutants"][0]["status"] == "killed"
+    assert report["mutants"][0]["reason"] == "Unity assertion failed: pixel.rgbw_order"
+
+
 # --- A whole run ------------------------------------------------------------------
 
 PROJECT = '''def clamp(x, low, high):

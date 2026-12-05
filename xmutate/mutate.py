@@ -272,27 +272,39 @@ def _run_tests(test, timeout, targeted, output=subprocess.DEVNULL):
         return run(test, timeout, output, env)
 
 
+def _unity_failure(text):
+    if not re.search(r"^\d+ Tests [1-9]\d* Failures \d+ Ignored\s*$", text, re.M):
+        return ""
+    fixture = re.search(r"^TEST\((?P<group>\w+),\s*(?P<name>\w+)\).*?:\d+:.*?:FAIL(?::.*)?$", text, re.M)
+    if fixture:
+        return f"{fixture['group']}.{fixture['name']}"
+    plain = re.search(r"^.*:\d+:(?P<name>[^:\n]*):FAIL(?::.*)?$", text, re.M)
+    if plain:
+        return plain["name"].strip() or "Unity test"
+    return ""
+
+
 def _test_mutant(test, timeout, targeted):
-    if not targeted:
-        status, _ = run(test, timeout)
-        return _test_status(status), ""
     with tempfile.TemporaryFile() as output:
         status, _ = _run_tests(test, timeout, targeted, output)
-        if status != 1:
-            result = _test_status(status) if status in (0, None) else "test_error"
-            return result, ""
+        if status in (0, None):
+            return _test_status(status), ""
+        if targeted and status != 1:
+            return "test_error", ""
         output.seek(max(0, output.tell() - 65536))
         text = output.read().decode(errors="replace")
-    # Require a completed test failure, not a command error, a crash, a
-    # collection error, or just an absent Unity summary.
-    unity = (re.search(r"^\d+ Tests [1-9]\d* Failures \d+ Ignored\s*$", text, re.M)
-             and re.search(r"^.*:\d+:[^:\n]*:FAIL(?::.*)?$", text, re.M))
+    # Require a completed test failure on targeted reruns, and record which
+    # Unity or pytest test caught the mutant on both ordinary and targeted runs.
+    unity = _unity_failure(text)
     pytest = re.search(r"^FAILED (?P<test>[\w./:-]+)(?:\[.*\])? - (?:AssertionError|Failed:|assert\b)",
                        text, re.M)
     if pytest:
         return "killed", f"pytest assertion failed: {pytest['test'][:160]}"
     if unity:
-        return "killed", "Unity reported an assertion failure in a completed run"
+        detail = f": {unity[:160]}" if unity != "Unity test" else ""
+        return "killed", f"Unity assertion failed{detail}"
+    if not targeted:
+        return "killed", ""
     return "test_error", "test command failed without a reported assertion failure"
 
 
