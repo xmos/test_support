@@ -41,10 +41,10 @@ class Session:
     one that reports a result and keeps running; both take a deadline. Leaving the context
     stops xrun and reconnects with xgdb to stop the target.
 
-    ``timeout`` bounds xflash, an unattached xrun, and is the default deadline of ``wait()``
-    and ``wait_for_output()``. ``max_runtime`` requests a stop that many seconds after launch
-    and forcibly stops an unresponsive xrun after ``stop_grace``, whatever the test is doing;
-    teardown then raises SessionTimeout.
+    ``timeout`` bounds xflash and an unattached xrun (raising ``subprocess.TimeoutExpired``),
+    and is the default deadline of ``wait()`` and ``wait_for_output()``. ``max_runtime``
+    requests a stop that many seconds after launch and forcibly stops an unresponsive xrun
+    after ``stop_grace``, whatever the test is doing; teardown then raises SessionTimeout.
 
     ``log_path`` keeps the output in a file, written as it arrives, and must not alias the
     executable. XE and log paths are resolved relative to the caller, not ``cwd``.
@@ -288,7 +288,7 @@ class Session:
         while time.monotonic() < deadline:
             if self.proc is not None and self.proc.poll() is not None:
                 self._join_readers()
-                assert 0, (
+                raise SessionError(
                     f"xrun exited with status {self.proc.returncode} before its xscope port "
                     f"{self.xscope_port} was ready\n{self._describe()}"
                 )
@@ -308,7 +308,7 @@ class Session:
                     # Failed to bind, so xrun has this port open and is ready to use
                     return
 
-        assert 0, f"xscope port {self.xscope_port} not ready after {timeout}s"
+        raise SessionError(f"xscope port {self.xscope_port} not ready after {timeout}s")
 
     # ---- Launch ------------------------------------------------------------------------
 
@@ -323,11 +323,12 @@ class Session:
         self.proc_stdout = ret.stdout
         self.proc_stderr = ret.stderr
         self._log_text(ret.stdout, ret.stderr)
-        assert ret.returncode == 0, (
-            f"{name} failed, cmd: {cmd}\n"
-            + f"stdout:\n{ret.stdout}\n"
-            + f"stderr:\n{ret.stderr}\n"
-        )
+        if ret.returncode != 0:
+            raise SessionError(
+                f"{name} failed, cmd: {cmd}\n"
+                + f"stdout:\n{ret.stdout}\n"
+                + f"stderr:\n{ret.stderr}\n"
+            )
 
     def __enter__(self):
         if self.xflash:
@@ -506,21 +507,21 @@ class Session:
         # Allow a long timeout here because sometimes an XTAG can get stuck in a USB transaction when xrun
         # is killed, and this connect via xgdb can recover it but it takes a while to reboot the XTAG
         try:
-            ret = subprocess.run(
+            ret = run_command(
                 ["xgdb", "-ex", f"connect --adapter-id {self.adapter_id}", "--batch"],
-                capture_output=True,
-                text=True,
                 timeout=self.xgdb_timeout,
             )
         except subprocess.TimeoutExpired:
-            assert 0, f"Connecting to XTAG {self.adapter_id} timed out"
+            raise SessionError(f"Connecting to XTAG {self.adapter_id} timed out") from None
 
-        assert ret.returncode == 0, (
-            f"Connecting to XTAG {self.adapter_id} failed\n"
-            + f"stdout:\n{ret.stdout}\n"
-            + f"stderr:\n{ret.stderr}\n"
-        )
-        assert problem is None, problem
+        if ret.returncode != 0:
+            raise SessionError(
+                f"Connecting to XTAG {self.adapter_id} failed\n"
+                + f"stdout:\n{ret.stdout}\n"
+                + f"stderr:\n{ret.stderr}\n"
+            )
+        if problem is not None:
+            raise SessionError(problem)
         if self._overran:
             self._overran = False  # Report it once; a second terminate() is then harmless.
             raise SessionTimeout(
@@ -530,13 +531,17 @@ class Session:
         # when terminating the xrun process it returns returncode 255, which is the same as the returncode when the application crashes with an exception.
         # that's why we cant use returncode for checking for error, and depend on parsing the stderr for errors instead
         failure_flag_strings = ['ET_ECALL', 'Application exception']
-        assert not any(f in (self.proc_stderr or "") for f in failure_flag_strings), f"xrun process failed\nstdout = {self.proc_stdout}\nstderr = {self.proc_stderr}"
+        if any(f in (self.proc_stderr or "") for f in failure_flag_strings):
+            raise SessionError(
+                f"xrun process failed\nstdout = {self.proc_stdout}\nstderr = {self.proc_stderr}"
+            )
         # An exit that was not requested here is different: its status is xrun's own.
         if self.proc and not self._stopped_by_us and not self._exit_reported:
             self._exit_reported = True
-            assert self.proc_returncode == 0, (
-                f"xrun exited with status {self.proc_returncode}\n"
-                f"stdout = {self.proc_stdout}\nstderr = {self.proc_stderr}"
-            )
+            if self.proc_returncode != 0:
+                raise SessionError(
+                    f"xrun exited with status {self.proc_returncode}\n"
+                    f"stdout = {self.proc_stdout}\nstderr = {self.proc_stderr}"
+                )
         if self._log_error is not None:
             raise SessionError(f"Writing log {self.log_path} failed: {self._log_error}")

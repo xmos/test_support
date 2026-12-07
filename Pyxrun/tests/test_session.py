@@ -74,7 +74,7 @@ elif mode == "closed_pipes":
 '''
 
 XGDB = r'''
-import os, sys, time
+import os, subprocess, sys, time
 Path = __import__("pathlib").Path
 with Path(os.environ["FAKE_DIR"], "xgdb.calls").open("a") as log:
     log.write(" ".join(sys.argv[1:]) + "\n")
@@ -82,6 +82,8 @@ mode = os.environ.get("FAKE_XGDB", "ok")
 if mode == "fail":
     print("cannot connect", file=sys.stderr); sys.exit(1)
 if mode == "hang":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    Path(os.environ["FAKE_DIR"], "xgdb_child.pid").write_text(str(child.pid))
     time.sleep(600)
 '''
 
@@ -143,7 +145,7 @@ def test_unattached_run_and_recovery(tools):
 
 def test_unattached_failure_is_reported(tools):
     """An unattached launch failure still stops helpers and recovers the target."""
-    with pytest.raises(AssertionError, match="xrun failed"):
+    with pytest.raises(SessionError, match="xrun failed"):
         with tools.app("exit7", attach=None):
             pass
     assert gone(tools) and len(tools.xgdb_calls()) == 1
@@ -163,7 +165,7 @@ def test_unattached_timeout_stops_helpers_and_recovers_target(tools):
 def test_unattached_startup_error_survives_failed_recovery(tools, monkeypatch):
     """Recovery failure does not replace the original unattached startup failure."""
     monkeypatch.setenv("FAKE_XGDB", "fail")
-    with pytest.raises(AssertionError, match="xrun failed") as failure:
+    with pytest.raises(SessionError, match="xrun failed") as failure:
         tools.app("exit7", attach=None).__enter__()
     assert gone(tools) and len(tools.xgdb_calls()) == 1
     if hasattr(failure.value, "__notes__"):
@@ -215,24 +217,25 @@ def test_application_arguments_follow_the_args_flag(tools):
 
 def test_target_exception_is_reported(tools):
     """An application exception is reported even without an explicit wait call."""
-    with pytest.raises(AssertionError, match="xrun process failed"):
+    with pytest.raises(SessionError, match="xrun process failed"):
         with tools.app("exception") as app:
             time.sleep(0.5)
     assert app.proc_returncode == 255
 
 
 def test_xgdb_failure_and_timeout_are_reported(tools, monkeypatch):
-    """Recovery reports both failed connections and bounded xgdb timeouts."""
+    """Recovery reports both failed connections and bounded xgdb timeouts, stopping helpers."""
     monkeypatch.setenv("FAKE_XGDB", "fail")
-    with pytest.raises(AssertionError, match="Connecting to XTAG SERIAL failed"):
+    with pytest.raises(SessionError, match="Connecting to XTAG SERIAL failed"):
         with tools.app("serve") as app:
             app.wait_for_output("ready")
     monkeypatch.setenv("FAKE_XGDB", "hang")
-    monkeypatch.setattr(Session, "xgdb_timeout", 0.5)
-    with pytest.raises(AssertionError, match="timed out"):
+    monkeypatch.setattr(Session, "xgdb_timeout", 1.5)
+    with pytest.raises(SessionError, match="timed out"):
         with tools.app("serve") as app:
             app.wait_for_output("ready")
-    assert gone(tools)
+    assert (tools.path / "xgdb_child.pid").exists()
+    assert gone(tools) and gone(tools, "xgdb_child")
 
 
 # ---- Output ------------------------------------------------------------------------------
@@ -437,7 +440,7 @@ def test_wait_reports_a_failing_exit_status(tools):
 
 def test_unexpected_exit_fails_even_when_the_test_does_not_wait(tools):
     """Context teardown detects an unexpected non-zero exit without an explicit wait."""
-    with pytest.raises(AssertionError, match="xrun exited with status 7"):
+    with pytest.raises(SessionError, match="xrun exited with status 7"):
         with tools.app("exit7"):
             time.sleep(0.5)
 
@@ -541,7 +544,7 @@ def test_startup_failure_does_not_leave_xrun_running(tools, monkeypatch):
 def test_xscope_port_wait_stops_when_xrun_exits(tools):
     """Waiting for an xSCOPE port fails promptly if the launcher exits first."""
     started = time.monotonic()
-    with pytest.raises(AssertionError, match="before its xscope port"):
+    with pytest.raises(SessionError, match="before its xscope port"):
         tools.app("exit7", attach="xscope_app").__enter__()
     assert time.monotonic() - started < 5
 

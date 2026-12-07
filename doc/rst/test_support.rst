@@ -307,6 +307,7 @@ Session failures raise ``SessionError``, an ``AssertionError``:
   test is blocked in host-side work. Normal context teardown cancels escalation.
 * xrun exiting by itself with a failing status, or reporting a target
   exception, fails the test. A status caused by stopping it does not.
+* Target recovery failures during teardown also raise ``SessionError``.
 
 Leaving the context stops xrun, forcibly if it does not respond, together with
 any helper it started, and then reconnects with xgdb to stop the target. If the
@@ -316,7 +317,10 @@ stopped.
 
 An unattached xrun that fails during startup also goes through target recovery:
 its failed ``__enter__()`` cannot rely on Python calling ``__exit__()``. Finite
-tool commands use the same process-tree cleanup as builds on timeout.
+tool commands (unattached ``xrun`` and ``xflash``) retain
+``subprocess.TimeoutExpired`` when ``timeout`` expires, and use the same
+process-tree cleanup as builds (including ``xgdb`` recovery) before reporting
+it.
 
 ``Session`` does not reserve boards. Pass it an adapter ID that the test
 already holds, and keep that reservation until the context has ended.
