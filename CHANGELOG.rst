@@ -1,6 +1,12 @@
 test_support Change Log
 =======================
 
+3.0.1
+-----
+
+  * FIXED:     Pyxsim finds the XSI library through XMOS_TOOL_PATH when
+    XCC_EXEC_PREFIX is not set, as in tools without xcc
+
 3.0.0
 -----
 

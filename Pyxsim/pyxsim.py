@@ -23,18 +23,28 @@ from Pyxsim.xmostest_subprocess import platform_is_windows
 
 ALL_BITS = 0xFFFFFFFF
 
-xcc_exec_prefix = os.environ["XCC_EXEC_PREFIX"]
-xcc_exec_prefix += "/" if not xcc_exec_prefix.endswith("/") else ""
 
-if platform_is_windows():
-    xsi_lib_path = os.path.abspath(
-        xcc_exec_prefix + "../lib/xsidevice.dll"
-    )
-else:
-    xsi_lib_path = os.path.abspath(
-        xcc_exec_prefix + "../lib/libxsidevice.so"
+
+def find_xsi_lib(environ=None):
+    """Return the path of the XSI library in the active XTC Tools environment.
+
+    XCC_EXEC_PREFIX is used when set. Tools without xcc do not set it, so fall
+    back to XMOS_TOOL_PATH, the root of the same installation.
+    """
+    environ = os.environ if environ is None else environ
+    name = "xsidevice.dll" if platform_is_windows() else "libxsidevice.so"
+    xcc_exec_prefix = environ.get("XCC_EXEC_PREFIX")
+    if xcc_exec_prefix:
+        return os.path.abspath(os.path.join(xcc_exec_prefix, "..", "lib", name))
+    tool_path = environ.get("XMOS_TOOL_PATH")
+    if tool_path:
+        return os.path.abspath(os.path.join(tool_path, "lib", name))
+    raise KeyError(
+        "XCC_EXEC_PREFIX or XMOS_TOOL_PATH: activate the XTC Tools environment"
     )
 
+
+xsi_lib_path = find_xsi_lib()
 xsi_lib = cdll.LoadLibrary(xsi_lib_path)
 
 
@@ -593,9 +603,7 @@ class Xsi(XsiBase):
         status = xsi_lib.xsi_write_pswitch_reg(self.xsim, c_tile, c_reg_num, c_value)
         XsiStatus.error_if_not_valid(status)
 
-_xtc_python_lib_path = os.path.abspath(
-    os.path.join(xcc_exec_prefix, "..", "lib/python")
-)
+_xtc_python_lib_path = os.path.join(os.path.dirname(xsi_lib_path), "python")
 
 if os.path.exists(os.path.join(_xtc_python_lib_path, "xsi_remote")):
     sys.path.append(_xtc_python_lib_path)
