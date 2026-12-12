@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-if "XCC_EXEC_PREFIX" not in os.environ:
+if "XCC_EXEC_PREFIX" not in os.environ and "XMOS_TOOL_PATH" not in os.environ:
     pytest.skip("Pyxsim.pyxsim needs XTC Tools", allow_module_level=True)
 
 from Pyxsim import pyxsim

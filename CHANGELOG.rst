@@ -41,6 +41,8 @@ test_support Change Log
     leaking child processes
   * FIXED:     Pyxsim checks the xsim exit result after the simulation ends, so an
     application that asserts or exits non-zero is reported as a failure
+  * FIXED:     Pyxsim finds the XSI library through XMOS_TOOL_PATH, with a warning,
+    when XCC_EXEC_PREFIX is not set, as in tools without xcc
 
 2.0.0
 -----
