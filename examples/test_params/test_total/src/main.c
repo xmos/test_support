@@ -4,6 +4,6 @@
 
 int main(void)
 {
-    printf("%d channels of %d bits: %d bytes in a frame\n", CHANNELS, BITS, CHANNELS * BITS / 8);
+    printf("%d items of %d bytes: %d bytes in total\n", COUNT, SIZE, COUNT * SIZE);
     return 0;
 }

@@ -14,7 +14,7 @@
 #
 #     test_params_configs(configs ${CMAKE_CURRENT_LIST_DIR}/../test_params.json ${PROJECT_NAME})
 #     foreach(config IN LISTS configs)
-#         set(APP_COMPILER_FLAGS_${config} -DCHANNELS=${configs_${config}_channels})
+#         set(APP_COMPILER_FLAGS_${config} -DCOUNT=${configs_${config}_count})
 #     endforeach()
 
 # Convert a JSON array of numbers or strings into a CMake list

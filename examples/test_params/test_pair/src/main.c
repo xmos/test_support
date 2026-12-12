@@ -2,12 +2,12 @@
 // This Software is subject to the terms of the XMOS Public Licence: Version 1.
 #include <stdio.h>
 
-#if CHANNELS != 2
-#error "This test is for two channels"
+#if COUNT != 2
+#error "This test is for a count of two"
 #endif
 
 int main(void)
 {
-    printf("left and right samples of %d bits\n", BITS);
+    printf("a pair of %d-byte items\n", SIZE);
     return 0;
 }

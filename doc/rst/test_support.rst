@@ -101,7 +101,7 @@ has a separate bounded wait.
 
 Use it for two kinds of variation:
 
-* A value from a fixed list, such as a channel count: declare one build
+* A value from a fixed list, such as a buffer size: declare one build
   configuration for each value in ``CMakeLists.txt``, with the value as a compiler
   definition, and have the test build and run the matching executable. Only the
   configurations a run selects are built. Reading the list from one file in both
@@ -138,16 +138,16 @@ same class.
 .. code-block:: json
 
     {
-        "config_name": "{channels}ch_{bits}bit",
+        "config_name": "{count}x{size}",
         "levels": {
-            "smoke":   {"channels": [2],       "bits": [16]},
-            "default": {"channels": [1, 2, 8], "bits": [16, 32]}
+            "smoke":   {"count": [2],       "size": [16]},
+            "default": {"count": [1, 2, 8], "size": [16, 32]}
         },
         "exclude": [
-            {"channels": [8], "bits": [32]}
+            {"count": [8], "size": [32]}
         ],
         "tests": {
-            "test_frame_stereo": {"channels": [2]}
+            "test_pair": {"count": [2]}
         }
     }
 
@@ -168,8 +168,8 @@ same class.
 
 ``exclude``
   Optional. Each entry leaves out the combinations in which every parameter it
-  names has one of the values it lists. The entry above leaves out eight
-  channels of 32 bits.
+  names has one of the values it lists. The entry above leaves out a count
+  of 8 with a size of 32.
 
 A value is an integer, or a string of letters, digits and any of ``_.+-``, since
 it becomes part of a configuration name. Mistakes in the file, such as an
@@ -191,9 +191,9 @@ function the values of the parameters it takes as arguments:
     def pytest_generate_tests(metafunc):
         TEST_PARAMS.parametrize(metafunc, metafunc.config.getoption("testlevel"))
 
-    def test_frame(channels, bits, capfd):
-        config = TEST_PARAMS.config_name(channels=channels, bits=bits)
-        xe = Path(__file__).parent / "test_frame" / "bin" / config / f"test_frame_{config}.xe"
+    def test_total(count, size, capfd):
+        config = TEST_PARAMS.config_name(count=count, size=size)
+        xe = Path(__file__).parent / "test_total" / "bin" / config / f"test_total_{config}.xe"
         Pyxsim.build(xe)
         assert Pyxsim.run(xe, tester, capfd=capfd)
 
@@ -201,9 +201,9 @@ A test can take the whole combination instead:
 
 .. code-block:: python
 
-    @pytest.mark.parametrize("config", TEST_PARAMS.configs("test_frame"), ids=str)
-    def test_frame(config, capfd):
-        xe = Path(__file__).parent / "test_frame" / "bin" / config.name / f"test_frame_{config.name}.xe"
+    @pytest.mark.parametrize("config", TEST_PARAMS.configs("test_total"), ids=str)
+    def test_total(config, capfd):
+        xe = Path(__file__).parent / "test_total" / "bin" / config.name / f"test_total_{config.name}.xe"
 
 Without a level, ``configs()`` covers every level. Keyword arguments keep the
 combinations with those values: ``configs(test, core_freq=600)``.
@@ -220,8 +220,8 @@ gives the configurations a test runs at any level:
     include(${CMAKE_CURRENT_LIST_DIR}/../test_params.cmake)
     test_params_configs(configs ${CMAKE_CURRENT_LIST_DIR}/../test_params.json ${PROJECT_NAME})
     foreach(config IN LISTS configs)
-        set(APP_COMPILER_FLAGS_${config} -DCHANNELS=${configs_${config}_channels}
-                                         -DBITS=${configs_${config}_bits})
+        set(APP_COMPILER_FLAGS_${config} -DCOUNT=${configs_${config}_count}
+                                         -DSIZE=${configs_${config}_size})
     endforeach()
 
 ``<out>_<config>_<param>`` is the value of a parameter in the configuration's

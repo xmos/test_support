@@ -38,13 +38,13 @@ class TestParams:
     configuration is named after its parameters::
 
         {
-            "config_name": "{channels}ch_{rate}",
+            "config_name": "{count}x{size}",
             "levels": {
-                "smoke":   {"channels": [2],    "rate": [48000]},
-                "default": {"channels": [2, 8], "rate": [48000, 192000]}
+                "smoke":   {"count": [2],    "size": [16]},
+                "default": {"count": [2, 8], "size": [16, 32]}
             },
-            "exclude": [{"channels": [8], "rate": [192000]}],
-            "tests": {"test_stereo": {"channels": [2]}}
+            "exclude": [{"count": [8], "size": [32]}],
+            "tests": {"test_pair": {"count": [2]}}
         }
 
     ``levels`` and ``config_name`` are required. Every level names the same
