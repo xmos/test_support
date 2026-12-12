@@ -1,0 +1,19 @@
+{
+    "config_name": "{channels}ch_{bits}bit",
+    "levels": {
+        "smoke": {
+            "channels": [2],
+            "bits": [16]
+        },
+        "default": {
+            "channels": [1, 2, 8],
+            "bits": [16, 32]
+        }
+    },
+    "exclude": [
+        {"channels": [8], "bits": [32]}
+    ],
+    "tests": {
+        "test_frame_stereo": {"channels": [2]}
+    }
+}

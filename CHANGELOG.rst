@@ -4,6 +4,11 @@ test_support Change Log
 3.0.0
 -----
 
+  * ADDED:     TestParams (in Pyxsim and Pyxrun) reads the parameters of a set of
+    tests from one JSON file: the values at each test level, the values tests
+    replace, the combinations to leave out and the name of each build
+    configuration. examples/test_params/test_params.cmake declares the same
+    configurations to CMake, and TestParams.check_cmake() checks a copy of it
   * ADDED:     Pyxrun.run(echo=False) suppresses stdout replay without changing
     capture or comparison, so benchmarks need no custom quiet-execution wrapper
   * ADDED:     Pyxrun package to run or flash an application on a board, with output

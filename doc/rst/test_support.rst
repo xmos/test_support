@@ -105,7 +105,7 @@ Use it for two kinds of variation:
   configuration for each value in ``CMakeLists.txt``, with the value as a compiler
   definition, and have the test build and run the matching executable. Only the
   configurations a run selects are built. Reading the list from one file in both
-  CMake and pytest keeps the two in step.
+  CMake and pytest keeps the two in step; see `Test parameters`_.
 * A value chosen when the test runs, such as a random seed: compiler definitions
   are fixed when CMake configures, so the test writes the value to a header and
   then calls ``build()``. Give each configuration its own header, in the build
@@ -124,6 +124,130 @@ run on hardware. The application reads it from ``argv`` and must be built with
 be large enough for the arguments and the executable's full path, which is
 ``argv[0]``; an application whose buffer is too small traps as it starts. A value
 that sizes an array or selects code still has to be a compiler definition.
+
+Test parameters
+###############
+
+A test that runs over a set of parameters needs them twice: pytest parametrizes
+the test with them, and CMake declares a build configuration for each
+combination. ``TestParams`` and ``examples/test_params/test_params.cmake`` read
+both from one JSON file, so a parameter is written once and a new test needs no
+entry in a CMake list. ``Pyxsim.TestParams`` and ``Pyxrun.TestParams`` are the
+same class.
+
+.. code-block:: json
+
+    {
+        "config_name": "{channels}ch_{bits}bit",
+        "levels": {
+            "smoke":   {"channels": [2],       "bits": [16]},
+            "default": {"channels": [1, 2, 8], "bits": [16, 32]}
+        },
+        "exclude": [
+            {"channels": [8], "bits": [32]}
+        ],
+        "tests": {
+            "test_frame_stereo": {"channels": [2]}
+        }
+    }
+
+``levels``
+  The values of each parameter at each test level. Every level names the same
+  parameters. A file whose tests have no levels has one, such as ``default``.
+
+``config_name``
+  The name of a build configuration, with ``{name}`` for the value of a
+  parameter. A parameter that is left out of the name does not affect the
+  build, such as a value passed with ``appargs``; the combinations that differ
+  only in it share a configuration.
+
+``tests``
+  Optional. The values that a test uses in place of a level's, at every level,
+  by the name of the test's module. A test that is not listed runs with the
+  level's values.
+
+``exclude``
+  Optional. Each entry leaves out the combinations in which every parameter it
+  names has one of the values it lists. The entry above leaves out eight
+  channels of 32 bits.
+
+A value is an integer, or a string of letters, digits and any of ``_.+-``, since
+it becomes part of a configuration name. Mistakes in the file, such as an
+unknown parameter, a repeated test or a value that ``exclude`` can never match,
+raise ``ValueError`` when the file is loaded, which fails collection.
+
+In pytest
+*********
+
+``configs(test, level)`` returns the combinations a test runs at a level. Each is
+a ``Config``: a dictionary of the parameter values, with the configuration's
+``name``. ``parametrize()`` is for ``pytest_generate_tests()`` and gives each test
+function the values of the parameters it takes as arguments:
+
+.. code-block:: python
+
+    TEST_PARAMS = Pyxsim.TestParams(Path(__file__).parent / "test_params.json")
+
+    def pytest_generate_tests(metafunc):
+        TEST_PARAMS.parametrize(metafunc, metafunc.config.getoption("testlevel"))
+
+    def test_frame(channels, bits, capfd):
+        config = TEST_PARAMS.config_name(channels=channels, bits=bits)
+        xe = Path(__file__).parent / "test_frame" / "bin" / config / f"test_frame_{config}.xe"
+        Pyxsim.build(xe)
+        assert Pyxsim.run(xe, tester, capfd=capfd)
+
+A test can take the whole combination instead:
+
+.. code-block:: python
+
+    @pytest.mark.parametrize("config", TEST_PARAMS.configs("test_frame"), ids=str)
+    def test_frame(config, capfd):
+        xe = Path(__file__).parent / "test_frame" / "bin" / config.name / f"test_frame_{config.name}.xe"
+
+Without a level, ``configs()`` covers every level. Keyword arguments keep the
+combinations with those values: ``configs(test, core_freq=600)``.
+
+In CMake
+********
+
+Copy ``examples/test_params/test_params.cmake`` beside the tests. It is plain
+CMake, so configuring needs nothing beyond CMake itself. Its one function
+gives the configurations a test runs at any level:
+
+.. code-block:: cmake
+
+    include(${CMAKE_CURRENT_LIST_DIR}/../test_params.cmake)
+    test_params_configs(configs ${CMAKE_CURRENT_LIST_DIR}/../test_params.json ${PROJECT_NAME})
+    foreach(config IN LISTS configs)
+        set(APP_COMPILER_FLAGS_${config} -DCHANNELS=${configs_${config}_channels}
+                                         -DBITS=${configs_${config}_bits})
+    endforeach()
+
+``<out>_<config>_<param>`` is the value of a parameter in the configuration's
+name. ``WHERE <param> <value>`` keeps the configurations with that value, for a
+build directory that holds only those, as when a core frequency selects the XN
+file:
+
+.. code-block:: cmake
+
+    test_params_configs(configs ${file} ${PROJECT_NAME} WHERE core_freq ${TEST_FREQ})
+
+CMake configures again when the JSON file changes.
+
+Keeping the two in step
+***********************
+
+The CMake file is a copy, so a library checks its copy against the
+``test_support`` it has installed. ``check_cmake()`` runs the copy with
+``cmake -P`` and raises ``AssertionError``, naming the configurations, if it
+declares any that no level runs, lacks any that one does, or gives a parameter
+another value. Call it from a test:
+
+.. code-block:: python
+
+    def test_build_configs():
+        TEST_PARAMS.check_cmake(Path(__file__).parent / "test_params.cmake")
 
 Simulator API compatibility
 ############################
@@ -502,6 +626,20 @@ Examples
 
 ``examples/code_coverage`` contains a minimal example of processing xsim trace
 data for source coverage.
+
+Test parameters example
+#######################
+
+``examples/test_params`` holds two tests whose parameters and builds come from
+``test_params.json``, as described in `Test parameters`_. Its top-level
+``CMakeLists.txt`` finds the ``test_*/`` directories and leaves the applications
+out of the default target, and each test builds the configuration it is about
+to run.
+
+.. code-block:: console
+
+   cmake -G "Unix Makefiles" -B build
+   pytest --testlevel=smoke
 
 Pyxsim example
 ##############
