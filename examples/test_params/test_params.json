@@ -1,0 +1,19 @@
+{
+    "config_name": "{count}x{size}",
+    "levels": {
+        "smoke": {
+            "count": [2],
+            "size": [16]
+        },
+        "default": {
+            "count": [1, 2, 8],
+            "size": [16, 32]
+        }
+    },
+    "exclude": [
+        {"count": [8], "size": [32]}
+    ],
+    "tests": {
+        "test_pair": {"count": [2]}
+    }
+}

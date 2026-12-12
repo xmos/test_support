@@ -13,10 +13,13 @@ import sys
 import time
 
 from Pyxrun.session import Session, SessionError, SessionTimeout, _output_matcher
-# Building is the same for the simulator and hardware: one implementation, exported by both.
+# Building and test parameters are the same for the simulator and hardware: one
+# implementation of each, exported by both.
 from Pyxsim.cmake_build import BuildError, build
+from Pyxsim.params import Config, TestParams
 
-__all__ = ["build", "BuildError", "run", "Session", "SessionError", "SessionTimeout"]
+__all__ = ["build", "BuildError", "Config", "run", "Session", "SessionError", "SessionTimeout",
+           "TestParams"]
 
 
 def run(xe, tester=None, *, adapter_id, timeout=600, log_path=None, cwd=None,
