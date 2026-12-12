@@ -2,7 +2,7 @@
 ---
 project: test_support
 title: '{{project}}: Python test support library'
-version: 3.0.1
+version: 3.0.0
 
 documentation:
   root_doc: doc/rst/test_support.rst
