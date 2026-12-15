@@ -36,7 +36,7 @@ def test_run_checks_output_and_returns_bool(simulator, capfd, assertive):
     checker = (AssertiveComparisonTester(["ready", "PASS"], False, True) if assertive
                else ComparisonTester(["ready", "PASS"]))
     assert Pyxsim.run("test.xe", tester=checker, capfd=capfd, timeout=4) is True
-    assert simulator.calls == [("test.xe", [], {"timeout": 4})]
+    assert simulator.calls == [("test.xe", [], {"timeout": 4, "expect_trap": False})]
 
 
 def test_run_forwards_backend_options(simulator):
@@ -45,7 +45,8 @@ def test_run_forwards_backend_options(simulator):
     assert Pyxsim.run("test.xe", simthreads=threads, simargs=["--max-cycles", "100"],
                       appargs=["input"], plugins=[]) is True
     assert simulator.calls == [("test.xe", threads,
-                                dict(timeout=600, simargs=["--max-cycles", "100"],
+                                dict(timeout=600, expect_trap=False,
+                                     simargs=["--max-cycles", "100"],
                                      appargs=["input"], plugins=[]))]
 
 

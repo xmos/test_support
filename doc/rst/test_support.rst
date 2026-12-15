@@ -73,6 +73,31 @@ passed to the simulated application. A tester requires ``capfd`` with
 ``Pyxsim.run()``; without it the runner raises rather than silently skipping
 comparison. Pyxrun captures its own output and does not require ``capfd``.
 
+Applications that trap
+######################
+
+The simulator reports a trap by printing an ``Unhandled exception`` line. When
+the output is captured, by passing ``capfd``, a simulation fails if that line is
+in it. This holds with every version of the tools. Without ``capfd`` a trap is
+only noticed on tools whose simulator also reports a non-zero result for it,
+which XTC 15.3.1 does not. The reason for a failure is printed to stderr, which
+pytest shows for a failed test.
+
+A test of code that is meant to trap, such as an assertion, passes
+``expect_trap=True``, which requires ``capfd``. The run then fails unless the
+application traps, and the tester compares the output, including the
+``Unhandled exception`` line, so the test can check where and why it trapped:
+
+.. code-block:: python
+
+    tester = ComparisonTester(["checking", "Unhandled exception: ECALL.*"], regexp=True)
+    assert Pyxsim.run(xe, tester, capfd=capfd, expect_trap=True)
+
+The exception type the simulator reports for the same instruction can differ
+between tools, so check it only where it matters. ``expect_trap`` is not
+available for a remote simulation (``XSI_ENDPOINT``), whose output Pyxsim does
+not see; it raises ``ValueError`` there.
+
 Building from a test
 ####################
 
