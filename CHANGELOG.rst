@@ -1,6 +1,21 @@
 test_support Change Log
 =======================
 
+UNRELEASED
+----------
+
+  * ADDED:     Pyxsim.run(expect_trap=True) for a test of code that is meant to
+    trap: the run fails unless the application traps, and the tester checks the
+    output, including the simulator's Unhandled exception line
+  * CHANGED:   Pyxsim fails a run whose captured output holds the simulator's
+    Unhandled exception line, so a trap fails a test with every version of the
+    tools, including those whose XSI library cannot report the application's
+    result, such as XTC 15.3.1
+  * FIXED:     Output the simulator printed last, such as the Unhandled exception
+    line, could be lost from Pyxsim's capture when pytest ran tests serially
+  * FIXED:     Pyxsim shows why a simulation failed in the test's captured stderr
+    instead of discarding it
+
 3.0.0
 -----
 
