@@ -6,6 +6,7 @@ Pyxsim pytest framework
 This module provides functions to run tests for XMOS applications and
 libraries.
 """
+import contextlib
 import math
 import multiprocessing
 import os
@@ -22,6 +23,9 @@ from . import pyxsim
 from Pyxsim.xe import Xe
 from Pyxsim.pyxsim import Xsi
 from Pyxsim.pyxsim import XsiRemote
+from Pyxsim.pyxsim import ResultError
+from Pyxsim._trap import find_trap, flush_c_stdio, trap_problem
+from Pyxsim.testers import TestError
 from Pyxsim.cmake_build import BuildError, build
 
 
@@ -118,7 +122,7 @@ def _filter_capture_lines(tester, lines):
     return lines, []
 
 
-def _replay_captured_output(capfd, tester, verbosity):
+def _replay_captured_output(capfd, tester, verbosity, failed=False):
     cap_output, err = capfd.readouterr()
     output = _split_capture_lines(cap_output)
     err_lines = _split_capture_lines(err)
@@ -135,16 +139,26 @@ def _replay_captured_output(capfd, tester, verbosity):
             for line in live_err:
                 sys.stderr.write(line + "\n")
 
+    if failed:
+        # Keep the reason, as it was written, in the captured stderr that pytest
+        # reports for a failed test
+        sys.stderr.write(err)
+
     return output
 
 
-def run(xe, tester=None, simthreads=None, *, timeout=600, capfd=None, **kwargs):
+def run(xe, tester=None, simthreads=None, *, timeout=600, capfd=None, expect_trap=False, **kwargs):
     """Run an already-built executable without invoking the build system.
 
     Like Pyxrun.run(), return a boolean for execution/comparison success;
     assertion-based checkers still raise on mismatch. A tester requires pytest's
     capfd fixture so its comparison cannot be silently skipped. Simulator options
     (simargs, appargs, plugins, etc.) pass through to the existing simulator runner.
+
+    A run in which the application traps fails. With ``expect_trap=True`` it fails
+    unless the application traps; the tester then checks the output, which
+    includes the simulator's ``Unhandled exception`` line. A trap is found in the
+    output captured through ``capfd``, which ``expect_trap`` therefore requires.
 
     run() does not build. run_on_simulator() remains the way to build and then
     run; it and the deprecated run_on_simulator_() keep their existing behaviour,
@@ -161,7 +175,7 @@ def run(xe, tester=None, simthreads=None, *, timeout=600, capfd=None, **kwargs):
             raise ValueError("capfd is required when run() is given a tester")
     result = _run_on_simulator(
         xe, tester=tester, simthreads=[] if simthreads is None else simthreads,
-        timeout=timeout, capfd=capfd, **kwargs,
+        timeout=timeout, capfd=capfd, expect_trap=expect_trap, **kwargs,
     )
     return True if result is None else bool(result)
 
@@ -181,6 +195,9 @@ def _run_on_simulator(xe, tester=None, simthreads=[], **kwargs):
     do_xe_prebuild = kwargs.pop("do_xe_prebuild", False)
     capfd = kwargs.pop("capfd", None)
     verbosity = kwargs.pop("verbosity", 0)
+    expect_trap = kwargs.get("expect_trap", False)  # The simulation is told as well
+    if expect_trap and capfd is None:
+        raise ValueError("capfd is required with expect_trap: a trap is found in the captured output")
 
     if do_xe_prebuild:
         build_env = kwargs.pop("build_env", {})
@@ -212,21 +229,33 @@ def _run_on_simulator(xe, tester=None, simthreads=[], **kwargs):
 
     if not sim_success:
         if capfd:
-            _replay_captured_output(capfd, tester, verbosity)
+            output = _replay_captured_output(capfd, tester, verbosity, failed=True)
+            problem = trap_problem(find_trap(output), expect_trap)
+            if problem:
+                sys.stderr.write(problem + "\n")
         return False
 
-    if tester and capfd:
-        output = _replay_captured_output(capfd, tester, verbosity)
-        result = tester.run(output)
-        return result
+    if not capfd:
+        return True
 
-    if verbosity > 1 and capfd:
+    if tester:
+        output = _replay_captured_output(capfd, tester, verbosity)
+    else:
         cap_output, err = capfd.readouterr()
-        with capfd.disabled():
+        output = _split_capture_lines(cap_output)
+        # Shown live when verbose, as before; otherwise left captured for the caller
+        with capfd.disabled() if verbosity > 1 else contextlib.nullcontext():
             sys.stdout.write(cap_output)
             sys.stderr.write(err)
 
-    return True
+    # A trap is in the output on every version of the tools; only some of them
+    # also report it as a non-zero result
+    problem = trap_problem(find_trap(output), expect_trap)
+    if problem:
+        sys.stderr.write(problem + "\n")
+        return False
+
+    return tester.run(output) if tester else True
 
 
 def run_on_simulator(*args, **kwargs):
@@ -238,7 +267,8 @@ def run_on_simulator(*args, **kwargs):
     return result
 
 
-def do_run_pyxsim(xe, simargs, appargs, simthreads, plugins=None, tmp_root=None):
+def do_run_pyxsim(xe, simargs, appargs, simthreads, plugins=None, tmp_root=None,
+                  expect_trap=False):
     # Get XSI_ENDPOINT environment variable if set, otherwise use local
     xsi_endpoint = os.environ.get("XSI_ENDPOINT")
     if xsi_endpoint:
@@ -253,9 +283,30 @@ def do_run_pyxsim(xe, simargs, appargs, simthreads, plugins=None, tmp_root=None)
         if plugins:
             for plugin in plugins:
                 xsi.register_plugin(plugin)
-        xsi.run()
+        try:
+            xsi.run()
+        except ResultError:
+            # A trap gives a non-zero result on the tools that report one. Whether
+            # the application did trap is decided from its output afterwards.
+            if not expect_trap:
+                raise
     finally:
         xsi.terminate()
+
+
+def _simulate(*args):
+    """Worker process: run the simulation, and report a failed check in one line."""
+    try:
+        do_run_pyxsim(*args)
+    except TestError as error:
+        sys.stderr.write(f"{error.value}\n")
+        sys.stderr.flush()
+        sys.exit(1)
+    finally:
+        # The worker ends with os._exit(), which would discard what the simulator
+        # printed last through the C library, such as its trap report
+        sys.stdout.flush()
+        flush_c_stdio()
 
 
 def run_with_pyxsim(
@@ -267,6 +318,7 @@ def run_with_pyxsim(
     plugins=[],
     instTracing=False,
     vcdTracing=False,
+    expect_trap=False,
 ):
 
     # Use 'fork' on Unix-like systems to preserve stdout/stderr capture
@@ -313,6 +365,9 @@ def run_with_pyxsim(
         simargs += ["--vcd-tracing", vcd_args]
 
     if os.environ.get("XSI_ENDPOINT"):
+        if expect_trap:
+            # The remote simulator's output, with its trap report, is not seen here
+            raise ValueError("expect_trap is not supported for a remote simulation (XSI_ENDPOINT)")
         timeout = None  # Don't timeout when running on remote server
 
     # The parent owns the worker's temp files so they are removed even if the
@@ -320,8 +375,8 @@ def run_with_pyxsim(
     tmp_root = tempfile.mkdtemp(prefix="pyxsim_")
     try:
         p = ctx.Process(
-            target=do_run_pyxsim,
-            args=(xe_path, simargs, appargs, simthreads, plugins, tmp_root),
+            target=_simulate,
+            args=(xe_path, simargs, appargs, simthreads, plugins, tmp_root, expect_trap),
         )
         p.start()
         p.join(timeout=timeout)

@@ -25,6 +25,10 @@ from Pyxsim.xmostest_subprocess import platform_is_windows
 ALL_BITS = 0xFFFFFFFF
 
 
+class ResultError(TestError):
+    """The simulated application ended with a non-zero result."""
+
+
 
 def find_xsi_lib(environ=None):
     """Return the path of the XSI library in the active XTC Tools environment.
@@ -395,7 +399,7 @@ class XsiBase:
 
         result = self.get_result()
         if result != 0:
-            raise TestError(f"Simulation returned non-zero result: {result}")
+            raise ResultError(f"Simulation returned non-zero result: {result}")
 
     def read_symbol_word(self, tile, symbol, offset=0):
         address = self.xe.symtab[tile, symbol] + offset
