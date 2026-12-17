@@ -24,5 +24,6 @@ test = [
 packages = [
     'Pyxrun',
     'Pyxsim',
+    'testplan',
     'xcoverage'
 ]

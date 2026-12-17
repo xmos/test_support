@@ -1,6 +1,12 @@
 test_support Change Log
 =======================
 
+UNRELEASED
+----------
+
+  * ADDED:     Reusable testplan pytest marker for writing requirement traceability
+    to standard JUnit XML reports consumed by xmosdoc
+
 3.0.0
 -----
 
