@@ -27,7 +27,96 @@ def test_testplan_marker_writes_verifies_property(pytester):
     properties = ElementTree.parse(report).findall(".//testcase/properties/property")
     assert [(prop.get("name"), prop.get("value")) for prop in properties] == [
         ("verifies", "TEST_SPEC_ONE"),
+        ("outcome", "passed"),
     ]
+
+
+def test_outcome_property_separates_skip_xfail_and_xpass(pytester):
+    pytester.makeconftest(
+        """
+        import pytest
+
+        pytest_plugins = ["testplan.pytest_plugin"]
+
+        @pytest.fixture
+        def broken_teardown():
+            yield
+            raise RuntimeError("teardown")
+        """
+    )
+    pytester.makeini("[pytest]\njunit_family = xunit1")
+    pytester.makepyfile(
+        """
+        import pytest
+
+        def test_passed():
+            pass
+
+        def test_failed():
+            assert False
+
+        @pytest.fixture
+        def broken_setup():
+            raise RuntimeError("setup")
+
+        def test_setup_error(broken_setup):
+            pass
+
+        def test_teardown_error(broken_teardown):
+            pass
+
+        @pytest.mark.skip(reason="not here")
+        def test_skipped_by_mark():
+            pass
+
+        def test_skipped_in_body():
+            pytest.skip("not here")
+
+        @pytest.mark.xfail(reason="known")
+        def test_xfailed():
+            assert False
+
+        @pytest.mark.xfail(reason="known", run=False)
+        def test_xfailed_not_run():
+            pass
+
+        def test_xfailed_imperatively():
+            pytest.xfail("known")
+
+        @pytest.mark.xfail(reason="known")
+        def test_xpassed():
+            pass
+
+        @pytest.mark.xfail(reason="known", strict=True)
+        def test_xpassed_strict():
+            pass
+        """
+    )
+    report = pytester.path / "report.xml"
+
+    pytester.runpytest("-q", f"--junitxml={report}")
+
+    outcomes = {
+        case.get("name"): [
+            prop.get("value")
+            for prop in case.findall("properties/property")
+            if prop.get("name") == "outcome"
+        ]
+        for case in ElementTree.parse(report).iter("testcase")
+    }
+    assert outcomes == {
+        "test_passed": ["passed"],
+        "test_failed": ["failed"],
+        "test_setup_error": ["error"],
+        "test_teardown_error": ["error"],
+        "test_skipped_by_mark": ["skipped"],
+        "test_skipped_in_body": ["skipped"],
+        "test_xfailed": ["xfailed"],
+        "test_xfailed_not_run": ["xfailed"],
+        "test_xfailed_imperatively": ["xfailed"],
+        "test_xpassed": ["xpassed"],
+        "test_xpassed_strict": ["failed"],
+    }
 
 
 def test_testplan_marker_rejects_missing_requirement_ids(pytester):
@@ -122,7 +211,11 @@ def test_testplan_marker_accepts_several_ids(pytester):
     result = pytester.runpytest("-q", f"--junitxml={report}")
 
     result.assert_outcomes(passed=2)
-    values = [p.get("value") for p in ElementTree.parse(report).findall(".//property")]
+    values = [
+        p.get("value")
+        for p in ElementTree.parse(report).findall(".//property")
+        if p.get("name") == "verifies"
+    ]
     assert values == ["SPEC_ONE, SPEC_TWO", "SPEC_ONE, SPEC_TWO"]
 
 

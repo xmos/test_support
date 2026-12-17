@@ -14,6 +14,11 @@ plugin also:
 - provides the ``testplan_params`` fixture with those fields for the test body;
 - optionally skips tests whose specification is ``not-applicable``.
 
+Every test also gets an ``outcome`` JUnit property: ``passed``, ``failed``,
+``error``, ``skipped``, ``xfailed`` or ``xpassed``. JUnit XML writes an xfail
+as a skip and a (non-strict) xpass as a pass, so without it a report cannot
+tell those apart.
+
 ini options::
 
     testplan_files = ../doc/rst/testplan.rst
@@ -146,6 +151,44 @@ def deselect_outside_testplan(config, items, ignore: Collection[str] = ()) -> No
     if removed:
         config.hook.pytest_deselected(items=removed)
         items[:] = kept
+
+
+OUTCOME_PROPERTY = "outcome"
+
+
+def report_outcome(report) -> str | None:
+    """Outcome a test phase report settles, or None when the phase leaves it open.
+
+    A passing setup or teardown settles nothing; a failing one is an error, as
+    in JUnit XML. A skip or pass with ``wasxfail`` is an xfail or an xpass; a
+    strict xpass is reported by pytest as a failure.
+    """
+    xfail = hasattr(report, "wasxfail")
+    if report.failed:
+        return "failed" if report.when == "call" else "error"
+    if report.skipped:
+        return "xfailed" if xfail else "skipped"
+    if report.when == "call":
+        return "xpassed" if xfail else "passed"
+    return None
+
+
+def _set_property(properties: list, name: str, value: str) -> None:
+    properties[:] = [prop for prop in properties if prop[0] != name]
+    properties.append((name, value))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    outcome = report_outcome(report)
+    if outcome is None:
+        return
+    # JUnit XML writes the properties of the teardown report, which copies
+    # item.user_properties when it is made; a teardown error arrives after that.
+    _set_property(item.user_properties, OUTCOME_PROPERTY, outcome)
+    if report.when == "teardown":
+        _set_property(report.user_properties, OUTCOME_PROPERTY, outcome)
 
 
 @pytest.fixture
