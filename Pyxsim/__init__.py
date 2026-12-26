@@ -23,6 +23,7 @@ from Pyxsim.xe import Xe
 from Pyxsim.pyxsim import Xsi
 from Pyxsim.pyxsim import XsiRemote
 from Pyxsim.cmake_build import BuildError, build
+from Pyxsim.params import Config, TestParams
 
 
 # This function is called automatically by the runners

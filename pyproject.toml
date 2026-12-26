@@ -26,3 +26,7 @@ packages = [
     'Pyxsim',
     'xcoverage'
 ]
+
+[tool.pytest.ini_options]
+# The examples are run by the tests of the packages, which configure them first
+testpaths = ['Pyxsim/tests', 'Pyxrun/tests']

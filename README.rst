@@ -30,6 +30,8 @@ Features
   executables, using the same output comparison checkers.
 * Simulator thread support for Python-driven testbench activity.
 * Resolved wire model for buses with multiple named drivers.
+* Test parameters read from one file by pytest and by CMake, so that each is
+  written once.
 * Python access helpers for XE files.
 * Python code coverage support for xsim traces.
 * Observation-based completion through ``Pyxrun.run(until=...)`` for applications
