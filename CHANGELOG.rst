@@ -4,6 +4,8 @@ test_support Change Log
 UNRELEASED
 ----------
 
+  * ADDED:     Pyxsim.trace and Pyxsim.timing measure channel and port
+    operations and interrupt service in simulator traces
   * ADDED:     Pyxta checks scripts and finds named endpoints with the
     internal Timing Analysis tool (XTA)
 
