@@ -546,6 +546,11 @@ Examples
 ``examples/code_coverage`` contains a minimal example of processing xsim trace
 data for source coverage.
 
+.. toctree::
+   :maxdepth: 1
+
+   /examples/pyxta/README
+
 Pyxsim example
 ##############
 
