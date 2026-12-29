@@ -1,0 +1,6 @@
+# Bound computation from the request output up to the reply input.
+# The responder's delay must be measured separately in the simulator.
+config scale false
+config tasks tile[0] 1
+analyze endpoints request reply
+set required - 500 ns

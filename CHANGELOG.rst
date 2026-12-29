@@ -1,6 +1,12 @@
 test_support Change Log
 =======================
 
+UNRELEASED
+----------
+
+  * ADDED:     Pyxta checks scripts and finds named endpoints with the
+    internal Timing Analysis tool (XTA)
+
 3.0.0
 -----
 
