@@ -49,7 +49,7 @@ the result. Without a tester, success establishes execution, not functional
 correctness.
 
 Static timing
--------------
+#############
 
 ``Pyxta`` uses the standard library and runs ``xta`` from the path. It does
 not load XSI. Put the task counts, loop bounds and timing requirements in
@@ -86,7 +86,7 @@ Use these addresses only with that executable. A probe cannot establish
 a timing bound. Use ``check`` on the resulting script.
 
 Simulator tests
----------------
+###############
 
 A typical simulator pytest test constructs any required simulator threads,
 creates a tester for the
