@@ -18,6 +18,8 @@ The main Python modules are:
 * ``Pyxsim.bus``: resolved wire and bus-driver model for Python testbenches.
 * ``Pyxsim.testers``: output comparison and filtering helpers.
 * ``Pyxsim.xe``: helpers for reading metadata from XE files.
+* ``Pyxsim.trace`` and ``Pyxsim.timing``: measure channel and port operations
+  and interrupt service in simulator traces. See ``examples/pyxta``.
 * ``Pyxrun``: running an application on a board.
 * ``Pyxta``: checking scripts with the internal Timing Analysis tool (XTA).
 
@@ -549,6 +551,11 @@ Examples
 
 ``examples/code_coverage`` contains a minimal example of processing xsim trace
 data for source coverage.
+
+.. toctree::
+   :maxdepth: 1
+
+   /examples/pyxta/README
 
 Pyxsim example
 ##############
