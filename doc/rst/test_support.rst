@@ -18,7 +18,10 @@ The main Python modules are:
 * ``Pyxsim.bus``: resolved wire and bus-driver model for Python testbenches.
 * ``Pyxsim.testers``: output comparison and filtering helpers.
 * ``Pyxsim.xe``: helpers for reading metadata from XE files.
+* ``Pyxsim.trace`` and ``Pyxsim.timing``: measure channel and port operations
+  and interrupt service in simulator traces. See ``examples/pyxta``.
 * ``Pyxrun``: running an application on a board.
+* ``Pyxta``: checking scripts with the internal Timing Analysis tool (XTA).
 
 *****
 Usage
@@ -32,7 +35,7 @@ editable mode:
 
     python -m pip install -e .
 
-Activate the XTC Tools environment before importing these packages. A known
+Activate the XTC Tools environment before importing Pyxsim or Pyxrun. A known
 limitation is that package imports load XSI immediately, even for output checkers,
 bus models and hardware helpers that do not themselves use the simulator.
 
@@ -44,6 +47,52 @@ assertion-based comparison returns ``True`` from either runner. Configuration an
 launch errors can raise; use ``assert ...run(...)`` in tests rather than ignoring
 the result. Without a tester, success establishes execution, not functional
 correctness.
+
+Static timing
+#############
+
+``Pyxta`` uses the standard library and runs ``xta`` from the path. It does
+not load XSI. Put the task counts, loop bounds and timing requirements in
+a ``.xta`` file. For example, for a function called ``process_frame``::
+
+    config tasks tile[0] 4
+    analyze function process_frame
+    set required - 500 ns
+
+Run the same script with ``xta --console-basic -load app.xe -source frame.xta
+-print summary -list unknowns '*' -exit`` or from Python:
+
+.. code-block:: python
+
+    import Pyxta
+
+    routes = Pyxta.check("app.xe", "frame.xta")
+    for route in routes:
+        print(route.description, route.worst_ns, route.unknowns)
+
+``check`` requests a summary in nanoseconds and lists unknowns for every
+route. Omit these output commands from the script. A failed requirement,
+missing bound, incomplete report or unexpected wait raises ``TimingError``.
+An instruction that can wait, such as a channel input, has an unknown time.
+Give each such instruction an endpoint name in the source and pass the names,
+for example ``allowed_unknowns={"request", "reply"}``. ``check`` then permits
+an unknown time only at these endpoints, on the tile of the route. A name
+that is not an endpoint in the executable is an instruction name: ``"in"``
+permits all ``in`` instructions. Use instruction names only for code that
+cannot have endpoint names, such as a library. Permit an unknown time
+only if the analysis can exclude the wait. Check the waits separately. The default
+timeout is 90 seconds. Missing executables and process timeouts raise
+``FileNotFoundError`` and ``subprocess.TimeoutExpired`` respectively.
+
+``Pyxta.endpoints("app.xe", "request", "reply")`` maps each active
+``(tile, pc)`` to its endpoint name, including inlined copies.
+``Pyxta.probe_loop("app.xe", "dispatch", "case_a", "case_b")`` returns
+source label locations, wait instructions and loops without bounds.
+Use these addresses only with that executable. A probe cannot establish
+a timing bound. Use ``check`` on the resulting script.
+
+Simulator tests
+###############
 
 A typical simulator pytest test constructs any required simulator threads,
 creates a tester for the
@@ -502,6 +551,11 @@ Examples
 
 ``examples/code_coverage`` contains a minimal example of processing xsim trace
 data for source coverage.
+
+.. toctree::
+   :maxdepth: 1
+
+   /examples/pyxta/README
 
 Pyxsim example
 ##############
